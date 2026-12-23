@@ -71,6 +71,25 @@ func IsMint(err error) bool {
 	return errors.As(err, &e) && e.mint
 }
 
+// StatusOf returns the HTTP status of an API failure, 0 if there was none.
+func StatusOf(err error) int {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status
+	}
+	return 0
+}
+
+// Message returns GitHub's own message for a refused request, "" if err is
+// not an HTTP refusal.
+func Message(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Status != 0 && e.Err != nil {
+		return e.Err.Error()
+	}
+	return ""
+}
+
 // rateLimited reports whether a refused response is GitHub throttling:
 // 429, or a 403 for an exhausted primary limit (x-ratelimit-remaining: 0) or
 // a secondary limit (Retry-After).

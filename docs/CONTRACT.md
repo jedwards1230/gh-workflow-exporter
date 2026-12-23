@@ -30,8 +30,13 @@ are fixed.
 | `gh_exporter_poll_errors_total` | `kind` | counter |
 | `gh_exporter_repo_poll_errors_total` | `repo`, `kind` | counter |
 | `gh_exporter_watched_workflows` | — | gauge |
+| `github_security_open_alerts` | `repo`, `kind`, `severity` | gauge |
+| `github_security_oldest_open_alert_timestamp_seconds` | `repo`, `kind`, `severity` | gauge |
+| `github_security_scan_status` | `repo`, `kind`, `status` | gauge, value `1` |
+| `gh_exporter_security_last_poll_success_timestamp_seconds` | — | gauge |
 
-Enforced end to end by `TestPollEndToEnd`.
+Enforced end to end by `TestPollEndToEnd`; the four security metrics exist only
+when enabled (§9), by `TestSecurityCounts` and `TestSecurityOffByDefault`.
 
 ### §1.2 Label values
 
@@ -183,6 +188,8 @@ Shape and comments: [`config.example.yaml`](../config.example.yaml), parsed by
 - `poll_interval` ≥ `1m`, default `5m`. `default_grace_factor` > 0, default
   `1.5`. An omitted or zero value takes the default. `TestParseDefaults`,
   `TestParseInvalid`.
+- `security_alerts.enabled` defaults to `false`; `security_alerts.interval` ≥
+  `1m`, default `15m`. `TestParseDefaults`, `TestParseInvalid`.
 - `include` / `exclude` / `overrides` entries need `repo` in `owner/name` form
   and `workflow` as a file basename. Override `grace_factor` must be > 0;
   duplicate overrides are rejected. `TestParseInvalid`.
@@ -199,3 +206,41 @@ Shape and comments: [`config.example.yaml`](../config.example.yaml), parsed by
 2. Pagination `next` links that leave the configured API host are rejected.
    `TestOffHostNextRejected`.
 3. Response bodies are size-capped. `TestOversizedBody`, `TestOversizedMintBody`.
+4. Of a security alert only its creation time and severity are decoded. Nothing
+   that says what or where it is may reach a label or a log line, and secret
+   scanning is always read with `hide_secret=true`. `TestSecuritySecretsStayOut`.
+
+## §9 Security alerts
+
+Implemented in `internal/collector/security.go`; only with
+`security_alerts.enabled`.
+
+1. **Labels.** `kind`: `dependabot`, `secret_scanning`, `code_scanning`.
+   `severity`: `critical`, `high`, `medium`, `low`, `unrated`. Secret scanning
+   alerts are always `unrated`, as is any alert without a known severity, so
+   none is dropped. `status`: `ok`, `disabled`, `denied`, `error`; exactly one
+   series per repo and kind. `TestSecurityCounts`, `TestSecurityStatus`.
+2. **Missing data never looks clean.** A `0` is exported only after a complete
+   successful read, for every severity of that kind. On `denied` and `error`
+   the zeros are removed and non-zero counts (with their oldest timestamp) keep
+   their last value; on `disabled` both are removed.
+   `TestSecurityStatus`, `TestSecurityStatusTransitions`.
+3. **Status** follows GitHub's message, not its code: a scanner that is off and
+   a missing permission can both be a `403`. Only a `403` or `404` with a known
+   "off" message is `disabled`; any other `403` is `denied`; the rest is `error`.
+   `TestSecurityStatus`.
+4. **Paging** follows every `next` link. A failure on any page fails the read.
+   `TestSecurityPagination`.
+5. `oldest_open_alert` is absent when the count is `0`. `TestSecurityCounts`.
+6. **Lifecycle.** A repo that is archived or no longer visible loses all its
+   series. `TestSecurityGoneRepoDropsSeries`.
+7. **Isolation.** A pass never changes a `github_workflow_*` or other
+   `gh_exporter_*` metric (except `gh_exporter_rate_limit_remaining`, which any
+   response updates) or readiness, whatever happens in it.
+   `TestSecurityFailureLeavesWorkflowsAlone`.
+8. **Global failures** (auth, token mint, rate limit, repository listing, the
+   deadline of half a `poll_interval`) end the pass: every series stays and the
+   last-success timestamp does not advance. Nor does it when every read of a
+   pass was an `error`. `TestSecurityGlobalFailures`.
+9. A pass starts after a workflow poll, once `security_alerts.interval` has
+   (nearly) elapsed. `TestSecurityDue`, `TestRunPollsSecurity`.

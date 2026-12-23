@@ -60,6 +60,9 @@ type Collector struct {
 	// repoErrors maps the lower-cased name of every repo with
 	// gh_exporter_repo_poll_errors_total series to its label value.
 	repoErrors map[string]string
+
+	// security is nil unless security alerts are enabled.
+	security *Security
 }
 
 // schedule is the parsed `on.schedule` of one workflow file version.
@@ -114,6 +117,10 @@ func New(api API, cfg *config.Config, log *slog.Logger, reg prometheus.Registere
 	}
 }
 
+// AttachSecurity makes Run also poll security alerts, between workflow polls
+// so requests stay sequential. Call it before Run.
+func (c *Collector) AttachSecurity(s *Security) { c.security = s }
+
 // SetRateLimitRemaining records x-ratelimit-remaining; wire it to
 // github.Options.OnRateLimit.
 func (c *Collector) SetRateLimitRemaining(v float64) { c.m.rateLimitRemaining.Set(v) }
@@ -128,6 +135,9 @@ func (c *Collector) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		_ = c.Poll(ctx) // outcome is logged and exported by Poll
+		if c.security != nil && ctx.Err() == nil && c.security.due() {
+			_ = c.security.Poll(ctx) // likewise
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -231,7 +241,7 @@ func (c *Collector) Poll(parent context.Context) error {
 	p := &poll{ctx: ctx, parent: parent, failedRepos: map[string]bool{},
 		seen: map[string]bool{}, matched: map[string]bool{}, shas: map[string]bool{}}
 
-	repos, err := c.listRepos(ctx)
+	repos, err := listRepos(ctx, c.api)
 	if err != nil {
 		c.fail(p, err, "listing installation repositories")
 	} else {
@@ -321,11 +331,11 @@ func (wf workflow) created() time.Time {
 	return t
 }
 
-func (c *Collector) listRepos(ctx context.Context) ([]repository, error) {
+func listRepos(ctx context.Context, api API) ([]repository, error) {
 	var all []repository
 	next := "/installation/repositories?per_page=100"
 	for next != "" {
-		res, err := c.api.Get(ctx, next)
+		res, err := api.Get(ctx, next)
 		if err != nil {
 			return nil, err
 		}
