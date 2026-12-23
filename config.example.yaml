@@ -8,6 +8,12 @@ poll_interval: 5m
 # stale (see the Stale alert in README.md).
 default_grace_factor: 1.5
 
+# Also export open Dependabot, secret scanning and code scanning alerts per
+# repository. Off by default: it needs three more App permissions (README.md).
+security_alerts:
+  enabled: true
+  interval: 15m      # default; at least 1m, rounded to whole polls
+
 # Workflows without a schedule to watch anyway, for failure tracking only.
 include:
   - repo: octo-org/infra

@@ -18,6 +18,9 @@ import (
 const (
 	DefaultPollInterval = 5 * time.Minute
 	DefaultGraceFactor  = 1.5
+	// DefaultSecurityInterval is slower than the workflow poll: refusals
+	// (scanner off) carry no ETag, so unlike a 304 they are charged.
+	DefaultSecurityInterval = 15 * time.Minute
 	// MinPollInterval keeps a misconfiguration from hammering the API.
 	MinPollInterval = time.Minute
 )
@@ -68,13 +71,21 @@ type Override struct {
 	GraceFactor *float64 `yaml:"grace_factor"`
 }
 
+// SecurityAlerts configures the security alert poll. It is off by default
+// because it needs App permissions the workflow metrics do not.
+type SecurityAlerts struct {
+	Enabled  bool     `yaml:"enabled"`
+	Interval Duration `yaml:"interval"`
+}
+
 // Config is the parsed config file.
 type Config struct {
-	PollInterval       Duration      `yaml:"poll_interval"`
-	DefaultGraceFactor float64       `yaml:"default_grace_factor"`
-	Include            []WorkflowRef `yaml:"include"`
-	Exclude            []WorkflowRef `yaml:"exclude"`
-	Overrides          []Override    `yaml:"overrides"`
+	PollInterval       Duration       `yaml:"poll_interval"`
+	DefaultGraceFactor float64        `yaml:"default_grace_factor"`
+	Include            []WorkflowRef  `yaml:"include"`
+	Exclude            []WorkflowRef  `yaml:"exclude"`
+	Overrides          []Override     `yaml:"overrides"`
+	SecurityAlerts     SecurityAlerts `yaml:"security_alerts"`
 
 	include   map[string]bool
 	exclude   map[string]bool
@@ -83,7 +94,8 @@ type Config struct {
 
 // Default returns a Config with every default applied and no lists.
 func Default() *Config {
-	c := &Config{PollInterval: Duration(DefaultPollInterval), DefaultGraceFactor: DefaultGraceFactor}
+	c := &Config{PollInterval: Duration(DefaultPollInterval), DefaultGraceFactor: DefaultGraceFactor,
+		SecurityAlerts: SecurityAlerts{Interval: Duration(DefaultSecurityInterval)}}
 	if err := c.finish(); err != nil {
 		panic(err) // unreachable: defaults are valid
 	}
@@ -125,6 +137,9 @@ func Parse(r io.Reader) (*Config, error) {
 	if cfg.DefaultGraceFactor == 0 {
 		cfg.DefaultGraceFactor = DefaultGraceFactor
 	}
+	if cfg.SecurityAlerts.Interval == 0 {
+		cfg.SecurityAlerts.Interval = Duration(DefaultSecurityInterval)
+	}
 	if err := cfg.finish(); err != nil {
 		return nil, err
 	}
@@ -136,6 +151,9 @@ func (c *Config) finish() error {
 	var errs []error
 	if time.Duration(c.PollInterval) < MinPollInterval {
 		errs = append(errs, fmt.Errorf("poll_interval must be at least %s, got %s", MinPollInterval, time.Duration(c.PollInterval)))
+	}
+	if time.Duration(c.SecurityAlerts.Interval) < MinPollInterval {
+		errs = append(errs, fmt.Errorf("security_alerts.interval must be at least %s, got %s", MinPollInterval, time.Duration(c.SecurityAlerts.Interval)))
 	}
 	if c.DefaultGraceFactor <= 0 {
 		errs = append(errs, fmt.Errorf("default_grace_factor must be positive, got %v", c.DefaultGraceFactor))
@@ -186,6 +204,9 @@ func (r WorkflowRef) validate() error {
 
 // Interval returns the poll interval.
 func (c *Config) Interval() time.Duration { return time.Duration(c.PollInterval) }
+
+// SecurityInterval returns the time between security alert passes.
+func (c *Config) SecurityInterval() time.Duration { return time.Duration(c.SecurityAlerts.Interval) }
 
 // Included reports whether repo/workflow is on the include list.
 func (c *Config) Included(repo, workflow string) bool { return c.include[Key(repo, workflow)] }

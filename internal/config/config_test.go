@@ -77,9 +77,23 @@ func TestParseDefaults(t *testing.T) {
 			t.Errorf("Parse(%q) defaults = %v/%v", doc, cfg.Interval(), cfg.DefaultGraceFactor)
 		}
 	}
+	for name, cfg := range map[string]*Config{"empty": mustParse(t, ""), "enabled only": mustParse(t, "security_alerts: {enabled: true}"), "Default": Default()} {
+		if cfg.SecurityAlerts.Enabled != (name == "enabled only") || cfg.SecurityInterval() != DefaultSecurityInterval {
+			t.Errorf("%s: security alerts = %+v", name, cfg.SecurityAlerts)
+		}
+	}
 	if d := Default(); d.Interval() != DefaultPollInterval || d.GraceFactor("a/b", "c.yml") != DefaultGraceFactor {
 		t.Errorf("Default() = %+v", d)
 	}
+}
+
+func mustParse(t *testing.T, doc string) *Config {
+	t.Helper()
+	cfg, err := Parse(strings.NewReader(doc))
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", doc, err)
+	}
+	return cfg
 }
 
 func TestParseInvalid(t *testing.T) {
@@ -88,6 +102,8 @@ func TestParseInvalid(t *testing.T) {
 	}{
 		{"negative interval", "poll_interval: -1m", "poll_interval must be at least 1m"},
 		{"interval below minimum", "poll_interval: 30s", "poll_interval must be at least 1m"},
+		{"security interval below minimum", "security_alerts: {interval: 30s}", "security_alerts.interval must be at least 1m"},
+		{"unknown security key", "security_alerts: {enable: true}", "not found"},
 		{"bad duration", "poll_interval: soon", "duration"},
 		{"negative grace", "default_grace_factor: -1", "default_grace_factor must be positive"},
 		{"unknown key", "poll_intervall: 5m", "not found"},

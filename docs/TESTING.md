@@ -23,6 +23,7 @@ CONTRIBUTING when a local run disagrees with CI.
 |---|---|---|
 | `internal/collector` | `collector_test.go` | Full polls against `fakeGitHub`: discovery, paging, series lifecycle, error accounting, readiness, deadlines, concurrency with Gather, secret-free logs |
 | `internal/collector` | `unit_test.go` | Schedule parsing (`TestParseSchedules*`), run selection (`TestSelector`), the no-going-backwards merge (`TestObservationNoGoingBackwards`) |
+| `internal/collector` | `security_test.go` | Security alert passes against `securityFake`: counts, paging, scanner status and its transitions, isolation from the workflow poll |
 | `internal/github` | `client_test.go` | Key parsing, JWT, token refresh and 401 retry, ETag cache, pagination and off-host links, error kinds, body size caps |
 | `internal/cronx` | `cronx_test.go` | Interval table (`TestInterval`), day matching vs robfig in a non-UTC zone, benchmark for `* * * * *` |
 | `internal/config` | `config_test.go` | Parsing, defaults, validation errors, credential sources |
@@ -45,6 +46,10 @@ Which test enforces which clause of the contract is listed in
   `pagingFixture` (one scheduled workflow, a success at a chosen index). Runs
   are built with `ghRun`; workflow files are the YAML constants
   (`dailyYAML`, `badYAML`, …).
+- `securityFake` wraps `fakeGitHub` with the alert listings. Its refusals
+  (`dependabotOff`, `codeScanNever`, …) hold GitHub's real wording, because the
+  exporter tells a disabled scanner from a denied one by message: copy new ones
+  from a real response.
 - Times are relative to a truncated `time.Now()`; no test depends on the wall
   clock beyond that.
 - Names are neutral (`octo-org/...`), and the fake's token is

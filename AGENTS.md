@@ -4,8 +4,9 @@
 
 A Prometheus exporter that authenticates as a GitHub App, discovers every
 scheduled GitHub Actions workflow in the installation, and exports run
-conclusion, last success, expected cron interval and workflow state. It polls;
-there are no webhooks.
+conclusion, last success, expected cron interval and workflow state. Opt-in, it
+also exports open security alerts per repository. It polls; there are no
+webhooks.
 
 - [`docs/CONTRACT.md`](docs/CONTRACT.md): metrics, run selection, `last_success`
   rules, config and endpoints, each clause with its enforcing test. Read it
@@ -39,6 +40,10 @@ there are no webhooks.
   PR). The exporter tells the cases apart by listing the repo root: root
   readable means the dir is really absent, root hidden too means the App
   lacks Contents: read (a repo error that keeps series).
+- **"Scanner off" and "permission missing" share a status code.** Dependabot off
+  and a denied App are both `403`, secret scanning off is a `404`. Only GitHub's
+  message tells them apart (`scanners` in `security.go`); an unknown message
+  must stay `denied`/`error`, never `disabled`.
 - **`0` in the config means "use the default"**, not zero:
   `default_grace_factor: 0` silently becomes `1.5`. An override's
   `grace_factor: 0` is an error instead.
@@ -48,7 +53,9 @@ there are no webhooks.
 ## Invariants (violations are bugs)
 
 1. **Strictly sequential requests.** The client holds its lock across each
-   request. Never fan out.
+   request, and `Run` alternates between the workflow and the security poll.
+   Never fan out. The two polls use separate clients, because ETag cache
+   eviction is per client and per poll.
 2. **Metric names, labels and semantics are a stable API** consumed by alert
    rules outside this repo. Changes go through `docs/CONTRACT.md` first and
    need `semver:major`.
@@ -66,6 +73,8 @@ there are no webhooks.
 7. **Public repo, no secrets in output.** Never log the private key or
    installation token; examples use neutral names (`octo-org/...`) and no
    environment-specific hosts or names.
+8. **An unread scanner never looks clean.** No `0` without a complete
+   successful read, and no alert detail beyond severity and age (CONTRACT §9).
 
 ## Layout
 
@@ -73,6 +82,7 @@ there are no webhooks.
   all cron entries, not the average or the first cron's period.
 - `internal/collector/runs.go` holds selection and the merge; `collector.go`
   holds discovery, the poll loop and when series are dropped (`dropUnseen`).
+- `internal/collector/security.go` is the whole security alert poll.
 
 ## What lives where
 

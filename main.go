@@ -130,15 +130,31 @@ func run(args []string, getenv func(string) string) error {
 	// The callback is only invoked by requests made from col.Run, which
 	// starts after col is assigned.
 	var col *collector.Collector
-	api, err := github.New(creds.AppID, creds.InstallationID, creds.PrivateKeyPEM, github.Options{
-		BaseURL:     o.apiURL,
-		UserAgent:   "gh-workflow-exporter/" + version.Short(),
-		OnRateLimit: func(v float64) { col.SetRateLimitRemaining(v) },
-	})
+	newClient := func() (*github.Client, error) {
+		c, err := github.New(creds.AppID, creds.InstallationID, creds.PrivateKeyPEM, github.Options{
+			BaseURL:     o.apiURL,
+			UserAgent:   "gh-workflow-exporter/" + version.Short(),
+			OnRateLimit: func(v float64) { col.SetRateLimitRemaining(v) },
+		})
+		if err != nil {
+			return nil, fmt.Errorf("GitHub client: %w", err)
+		}
+		return c, nil
+	}
+	api, err := newClient()
 	if err != nil {
-		return fmt.Errorf("GitHub client: %w", err)
+		return err
 	}
 	col = collector.New(api, cfg, log, reg)
+	if cfg.SecurityAlerts.Enabled {
+		// Its own client: the ETag cache is evicted per poll, and the two
+		// polls run at different intervals.
+		secAPI, err := newClient()
+		if err != nil {
+			return err
+		}
+		col.AttachSecurity(collector.NewSecurity(secAPI, cfg, log, reg))
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -156,7 +172,7 @@ func run(args []string, getenv func(string) string) error {
 	}
 
 	log.Info("starting", "version", version.Info(), "listen", ln.Addr().String(),
-		"poll_interval", cfg.Interval().String(), "app_id", creds.AppID, "installation_id", creds.InstallationID)
+		"poll_interval", cfg.Interval().String(), "security_alerts", cfg.SecurityAlerts.Enabled, "app_id", creds.AppID, "installation_id", creds.InstallationID)
 
 	var wg sync.WaitGroup
 	wg.Go(func() { col.Run(ctx) })

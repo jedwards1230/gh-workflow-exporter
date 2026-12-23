@@ -8,6 +8,10 @@ workflows can then be alerted on with a handful of plain PromQL rules, and a
 new scheduled workflow is covered the moment it lands, with no per-workflow
 configuration.
 
+Optionally it also exports each repository's open security alerts
+(Dependabot, secret scanning, code scanning); see
+[Security alerts](#security-alerts).
+
 It polls (no webhooks), so it needs no public endpoint and can notice a
 scheduled run that never happened.
 
@@ -78,6 +82,13 @@ permissions, all read-only:
 | Actions: Read | List workflows and workflow runs |
 | Contents: Read | Read workflow files to find their cron schedules |
 | Metadata: Read | List the installation's repositories (granted by default) |
+| Dependabot alerts: Read | Only with `security_alerts` enabled |
+| Secret scanning alerts: Read | Only with `security_alerts` enabled |
+| Code scanning alerts: Read | Only with `security_alerts` enabled |
+
+Adding a permission to an existing App takes effect once the installation
+approves it. A missing one shows up as `status="denied"` for that scanner and
+affects nothing else.
 
 Install it on the account or organisation and choose the repositories to
 watch. Note the App ID and the installation ID, and generate a private key
@@ -138,6 +149,8 @@ Every key is optional. Unknown keys are rejected. See
 |---|---|---|
 | `poll_interval` | `5m` | Time between polls (Go duration, at least `1m`). A poll that takes longer is cut off and counts as failed. |
 | `default_grace_factor` | `1.5` | Grace factor for every scheduled workflow without an override |
+| `security_alerts.enabled` | `false` | Export open security alerts. Needs the three alert permissions above |
+| `security_alerts.interval` | `15m` | Time between security alert passes (at least `1m`). A pass starts right after a workflow poll, so this is effectively a multiple of `poll_interval` |
 | `include[]` | — | `{repo, workflow}` workflows without a schedule to watch anyway: failure tracking and last success of any event, with no interval or grace series |
 | `exclude[]` | — | `{repo, workflow}` workflows to ignore |
 | `overrides[]` | — | `{repo, workflow, branch, grace_factor}`. `branch` replaces the repo's default branch for the latest-run metrics (and, for include-list workflows, the last success; a scheduled workflow's last success is always taken from the default branch). `grace_factor` replaces `default_grace_factor` |
@@ -161,6 +174,10 @@ Every key is optional. Unknown keys are rejected. See
 | `gh_exporter_poll_errors_total` | `kind` | Errors by kind: `403` (also 429 and other 4xx refusals), `404`, `5xx`, `parse`, `network`, `auth` |
 | `gh_exporter_repo_poll_errors_total` | `repo`, `kind` | Errors met while polling one repo (same kinds as above; `auth`, token-mint and rate-limit errors are global and not counted here). Created at the repo's first error; deleted once the repo is no longer visible to the App |
 | `gh_exporter_watched_workflows` | — | Number of watched workflows |
+| `github_security_open_alerts` | `repo`, `kind`, `severity` | Open alerts. See [Security alerts](#security-alerts), also for the next three |
+| `github_security_oldest_open_alert_timestamp_seconds` | `repo`, `kind`, `severity` | Creation time of the oldest open alert; absent when there is none |
+| `github_security_scan_status` | `repo`, `kind`, `status` | `1` for the outcome of the last read: `ok`, `disabled`, `denied` or `error`. One series per repo and kind |
+| `gh_exporter_security_last_poll_success_timestamp_seconds` | — | End of the last pass that reached every repository; `0` until one has |
 
 All series of a workflow are deleted when it stops being watched: removed
 upstream, newly excluded, no longer scheduled, or its repo archived or no
@@ -197,6 +214,36 @@ counted. Root hidden too: the App lacks **Contents: read**. That is a repo
 error (`kind="404"`, the repo's workflows keep their previous series), with a
 warning logged once per repo. This holds whether the workflows are active or
 disabled, so a hidden directory never deletes series.
+
+## Security alerts
+
+With `security_alerts.enabled: true`, a second, slower poll reads the open
+alerts of every non-archived repository. Only counts and creation times are
+exported: never what an alert is about or where, and secret scanning is asked
+to leave the literal secrets out of its responses (`hide_secret=true`).
+
+- `kind` is `dependabot`, `secret_scanning` or `code_scanning`.
+- `severity` is `critical`, `high`, `medium`, `low` or `unrated`. GitHub rates
+  no secret scanning alert, so they are all `unrated`; so are code scanning
+  findings without a security severity.
+- Secret scanning alerts for *generic* patterns are not counted: GitHub's API
+  leaves them out unless each pattern is requested by name.
+
+A repository with no alert series is **not** a clean one. `status` says why:
+
+| `status` | Meaning | Alert series |
+|---|---|---|
+| `ok` | Read in full | Every severity, explicit zeros included |
+| `disabled` | GitHub says the scanner is off, or code scanning never ran. Private repositories without a GitHub security plan land here | None |
+| `denied` | Any other `403`: normally the App lacks the permission | Non-zero counts keep their last value; zeros are removed |
+| `error` | Anything else (`5xx`, network, an unexplained `404`, an unreadable body) | As for `denied` |
+
+The two polls are independent. Security reads never touch the workflow
+metrics, `gh_exporter_poll_errors_total` or readiness. An auth failure, a rate
+limit, a failed repository listing or running out of time (half a
+`poll_interval`) ends the pass: every series stays as it was and
+`gh_exporter_security_last_poll_success_timestamp_seconds` stops advancing. It
+also stands still when every read of a pass ended in `error`.
 
 ## Example alerts
 
@@ -236,6 +283,29 @@ disabled, so a hidden directory never deletes series.
   for: 30m
 ```
 
+With `security_alerts` enabled:
+
+```yaml
+# Any leaked secret, or anything critical.
+- alert: GitHubSecurityAlertOpen
+  expr: github_security_open_alerts{kind="secret_scanning"} > 0 or github_security_open_alerts{severity="critical"} > 0
+
+- alert: GitHubHighSeverityAlertOld
+  expr: time() - github_security_oldest_open_alert_timestamp_seconds{severity="high"} > 7 * 86400
+
+# Blind spots: unreadable scanners, and one that worked and was turned off.
+- alert: GitHubSecurityScanUnreadable
+  expr: github_security_scan_status{status=~"denied|error"} == 1
+  for: 1h
+- alert: GitHubSecurityScannerTurnedOff
+  expr: |
+    github_security_scan_status{status="disabled"}
+      and on(repo, kind) max_over_time(github_security_scan_status{status="ok"}[14d])
+- alert: GitHubSecurityPollStuck
+  expr: time() - gh_exporter_security_last_poll_success_timestamp_seconds > 3600
+  for: 30m
+```
+
 The Stale rule needs no per-workflow windows: a daily cron gets
 `1.5 × 24h + 1h`, a weekly one `1.5 × 7d + 1h`, a weekdays-only
 `0 9 * * 1-5` cron `1.5 × 72h + 1h`, and a `0 0 1,15 * *` cron
@@ -252,6 +322,13 @@ is ETag-revalidated, so on a quiet poll they are almost all `304`s, which are
 not charged. A cold start also fetches each workflow file once; after that a
 file is fetched again only when its blob SHA changes. Each poll logs
 `requests` and `not_modified` counts.
+
+A security pass adds one request per 100 repositories and three per
+repository (more only past 100 open alerts of one kind). Alert listings are
+revalidated the same way, but a scanner that is off answers `403` or `404`,
+which has no ETag and is charged every time. That is why the pass has its own,
+slower interval: 40 repositories cost at most about 480 requests per hour at
+the default `15m`.
 
 ## License
 
