@@ -298,6 +298,9 @@ func TestSecurityStatus(t *testing.T) {
 		{"unfamiliar 403", "dependabot", refusal{status: 403, message: "Nope"}, "denied"},
 		{"plain 404", "secret_scanning", refusal{status: 404, message: "Not Found"}, "error"},
 		{"server error", "code_scanning", broken, "error"},
+		{"server error worded like off", "dependabot", refusal{status: 503, message: dependabotOff.message}, "error"},
+		{"server error mentioning a rate limit", "dependabot", refusal{status: 500, message: "secondary rate limit check failed"}, "error"},
+		{"denial mentioning a rate limit", "dependabot", refusal{status: 403, message: "Rate limit settings are not accessible"}, "denied"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

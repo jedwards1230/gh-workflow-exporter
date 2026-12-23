@@ -226,8 +226,8 @@ Implemented in `internal/collector/security.go`; only with
    their last value; on `disabled` both are removed.
    `TestSecurityStatus`, `TestSecurityStatusTransitions`.
 3. **Status** follows GitHub's message, not its code: a scanner that is off and
-   a missing permission can both be a `403`. Only known "off" messages are
-   `disabled`; any other `403` is `denied`; the rest is `error`.
+   a missing permission can both be a `403`. Only a `403` or `404` with a known
+   "off" message is `disabled`; any other `403` is `denied`; the rest is `error`.
    `TestSecurityStatus`.
 4. **Paging** follows every `next` link. A failure on any page fails the read.
    `TestSecurityPagination`.

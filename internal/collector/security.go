@@ -279,13 +279,20 @@ func (s *Security) read(ctx context.Context, repo string, sc scanner) (map[strin
 // isGlobal reports whether err concerns every request, not one scanner.
 func isGlobal(err error) bool {
 	return github.IsRateLimited(err) || github.IsMint(err) || github.KindOf(err) == github.KindAuth ||
-		strings.Contains(strings.ToLower(github.Message(err)), "rate limit")
+		// A secondary limit does not always carry the headers IsRateLimited
+		// looks for. GitHub's wording: "exceeded a secondary rate limit".
+		github.StatusOf(err) == http.StatusForbidden &&
+			strings.Contains(strings.ToLower(github.Message(err)), "secondary rate limit")
 }
 
-// classify turns a refused read into a status. Only a message known to mean
-// "off" counts as disabled; any other 403 is a denial and everything else an
-// error, so an unfamiliar answer is reported as a blind spot, not hidden.
+// classify turns a refused read into a status. Only a 403 or 404 with a
+// message known to mean "off" counts as disabled, because that drops the
+// scanner's series; any other 403 is a denial and everything else an error, so
+// an unfamiliar answer is reported as a blind spot, not hidden.
 func classify(sc scanner, err error) string {
+	if st := github.StatusOf(err); st != http.StatusForbidden && st != http.StatusNotFound {
+		return scanError
+	}
 	msg := strings.ToLower(github.Message(err))
 	for _, off := range sc.off {
 		if strings.Contains(msg, off) {
