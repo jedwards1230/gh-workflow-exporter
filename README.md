@@ -330,6 +330,10 @@ which has no ETag and is charged every time. That is why the pass has its own,
 slower interval: 40 repositories cost at most about 480 requests per hour at
 the default `15m`.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and the PR workflow.
+
 ## License
 
 See [LICENSE](LICENSE).

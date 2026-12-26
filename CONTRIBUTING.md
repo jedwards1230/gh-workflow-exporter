@@ -48,8 +48,9 @@ counts; the second poll should be almost entirely 304s.
 ## Documentation
 
 Keep documentation current as part of the change: update `README.md` (config,
-flags, metrics) and the matching clause in `docs/CONTRACT.md` in the same PR
-as the code. Test layout and fixtures are in `docs/TESTING.md`.
+flags, metrics) and the matching clause in the [contract](docs/CONTRACT.md)
+in the same PR as the code. See [testing](docs/TESTING.md) for CI, test layout,
+and fixtures.
 
 ## Branching & commits
 
@@ -63,6 +64,13 @@ as the code. Test layout and fixtures are in `docs/TESTING.md`.
 
 - Open the PR against `main`. CI (`test`, `lint`, `docker`) must be green and
   every review thread resolved before merge.
+- [Claude PR Review](.github/workflows/claude-pr-review.yml) runs separately
+  from CI. It skips draft and Dependabot PRs and skips the reviewer on
+  Markdown-only diffs. Marking an eligible draft ready for review triggers a
+  run; CI runs on drafts too. The
+  [reusable workflow](https://github.com/jedwards1230/release-workflows/blob/78283aa333de9857e442056e421ddb7e1461ae4e/.github/workflows/claude-pr-review.yml)
+  requires a review credential: a fork PR that cannot receive one fails the
+  credential check rather than running the reviewer.
 - **A PR carries at most one `semver:*` label**; see [Releases](#releases).
 
 ## Releases
