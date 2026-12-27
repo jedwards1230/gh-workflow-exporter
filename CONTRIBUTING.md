@@ -68,7 +68,7 @@ and fixtures.
   from CI. It skips draft and Dependabot PRs and skips the reviewer on
   Markdown-only diffs. Marking an eligible draft ready for review triggers a
   run; CI runs on drafts too. The
-  [reusable workflow](https://github.com/jedwards1230/release-workflows/blob/78283aa333de9857e442056e421ddb7e1461ae4e/.github/workflows/claude-pr-review.yml)
+  [reusable workflow](https://github.com/jedwards1230/release-workflows/blob/b5edd0ff0f20bd35f05d17d2f7209b074e60e8f1/.github/workflows/claude-pr-review.yml)
   requires a review credential: a fork PR that cannot receive one fails the
   credential check rather than running the reviewer.
 - **A PR carries at most one `semver:*` label**; see [Releases](#releases).
